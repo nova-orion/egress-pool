@@ -20,8 +20,10 @@
 # microsocks: tiny multithreaded SOCKS5 server (single C file, no config
 # parsing, no auth by default — the firewall/container network is the access
 # boundary). Pin: bump ARG and re-review upstream diffs on each bump.
+# todo version https://hub.docker.com/v2/repositories/library/alpine/tags (keep both FROM lines in sync)
 FROM alpine:3.22 AS builder
 
+# todo version https://github.com/rofl0r/microsocks/tags
 ARG MICROSOCKS_VERSION=1.0.5
 
 RUN apk add --no-cache gcc make git musl-dev \
@@ -30,6 +32,7 @@ RUN apk add --no-cache gcc make git musl-dev \
     && make -C /src microsocks
 
 # ---------------------------------------------------------------- runtime ---
+# todo version https://hub.docker.com/v2/repositories/library/alpine/tags (keep both FROM lines in sync)
 FROM alpine:3.22
 
 RUN apk add --no-cache \
