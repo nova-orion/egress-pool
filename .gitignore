@@ -1,0 +1,7 @@
+# Real provider .ovpn profiles (test fixtures) — never commit.
+# The k8s instances/ dir uses sanitized placeholders, not these.
+test-profiles/
+
+# Local scratch
+*.local
+.DS_Store

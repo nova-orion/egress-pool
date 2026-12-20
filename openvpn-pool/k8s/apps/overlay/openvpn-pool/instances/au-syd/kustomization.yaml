@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: openvpn-pool
+# suffix keeps every resource name unique per tunnel; the traefik dynamic
+# config dials the resulting per-instance Services (openvpn-pool-au-syd etc.)
+nameSuffix: -au-syd #! adjust: keep in sync with traefik/dynamic-config.yaml
+resources:
+  - ../../../../base/openvpn-pool
+secretGenerator:
+  # the tunnel's .ovpn (config + CA cert, no secrets) -> Secret key openvpn.ovpn
+  - name: openvpn-profile
+    files:
+      - openvpn.ovpn=au-syd.ovpn
+patches:
+  - target:
+      kind: Deployment
+      name: openvpn-pool
+    path: deployment-patch.yaml

@@ -1,0 +1,36 @@
+# TCP router config for an EXISTING Traefik (this app does not bundle or
+# deploy Traefik). Copy this file into the file-provider directory your
+# Traefik watches (or apply it to Traefik's namespace and mount it), keeping
+# the backend addresses in sync with the tunnel instances in instances/.
+#
+# Notes:
+#   - Traefik OSS has no SOCKS5 entrypoint; both endpoints are TCP routers
+#     (TCP pass-through is byte-transparent, so HTTP CONNECT and SOCKS5 both
+#     work over the same mechanism).
+#   - TCP services use `address: host:port`, NOT `url:`.
+#   - Do NOT add a Traefik healthCheck on these backends: it only supports
+#     raw send/expect bytes, and a proxy-protocol handshake would falsely
+#     mark healthy backends down. Liveness is the container lifecycle; the
+#     per-tunnel /status.json and the k8s readiness probe handle the rest.
+#   - round-robin is Traefik's default wrr method with equal weights.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openvpn-pool-routers
+data:
+  ovpn-pool.yml: |
+    tcp:
+      routers:
+        httpproxy: { entryPoints: [httpproxy], rule: "ClientIP(`0.0.0.0/0`)", service: ovpn-pool-http }
+        socks:     { entryPoints: [socks],     rule: "ClientIP(`0.0.0.0/0`)", service: ovpn-pool-socks }
+      services:
+        ovpn-pool-http:
+          loadBalancer:
+            servers:
+              - address: "openvpn-pool-ch-zur:8888"   #! one per tunnel instance
+              - address: "openvpn-pool-au-syd:8888"   #! (Service names from instances/)
+        ovpn-pool-socks:
+          loadBalancer:
+            servers:
+              - address: "openvpn-pool-ch-zur:1080"  #! one per tunnel instance
+              - address: "openvpn-pool-au-syd:1080"  #! (Service names from instances/)

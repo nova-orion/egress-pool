@@ -1,0 +1,49 @@
+# Traefik dynamic configuration for ovpn-pool (file provider).
+#
+# Two round-robin TCP endpoints across all tunnel backends:
+#   :8888  HTTP  proxy (clients speak HTTP-proxy to tinyproxy in each backend)
+#   :1080  SOCKS5 proxy (clients speak SOCKS5 to microsocks in each backend)
+#
+# Why TCP routers and not HTTP routers: the endpoints are *forward* proxies.
+# TCP pass-through lets the client's proxy handshake (absolute-URI requests /
+# CONNECT / SOCKS5 greeting) reach tinyproxy/microsocks intact; Traefik load-balances
+# per TCP connection, which is exactly the round-robin-over-exit-IPs behavior.
+#
+# Health: no Traefik healthCheck is configured on purpose. Traefik OSS TCP
+# checks can only send/expect raw bytes, which tinyproxy/microsocks won't
+# answer — a configured check would mark healthy tunnels down. Tunnel liveness
+# is handled by the backends: each tunnel container exits when openvpn fails
+# past its restart threshold, the orchestrator removes it, and its DNS name
+# stops resolving. Monitor each backend's /status.json (exit IP + tunnel state)
+# for alerting — see README "Traefik note".
+#
+# Server URLs point at the compose service names (tunnel-<profile>). For k8s,
+# point at the per-tunnel Service DNS names instead — see k8s/README.
+
+tcp:
+  routers:
+    httpproxy:
+      entryPoints: [httpproxy]
+      rule: "ClientIP(`0.0.0.0/0`)"
+      service: ovpn-pool-http
+    socks:
+      entryPoints: [socks]
+      rule: "ClientIP(`0.0.0.0/0`)"
+      service: ovpn-pool-socks
+
+  services:
+    ovpn-pool-http:
+      loadBalancer:
+        # round-robin is Traefik's default wrr method with equal weights.
+        # TCP services use `address` (host:port), not `url`.
+        servers:
+          # --- one entry per tunnel; keep in sync with the compose/k8s pool ---
+          - address: "tunnel-eu1:8888"
+          - address: "tunnel-eu2:8888"
+
+    ovpn-pool-socks:
+      loadBalancer:
+        servers:
+          # --- one entry per tunnel; keep in sync with the compose/k8s pool ---
+          - address: "tunnel-eu1:1080"
+          - address: "tunnel-eu2:1080"

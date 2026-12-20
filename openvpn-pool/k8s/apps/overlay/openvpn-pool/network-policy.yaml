@@ -1,0 +1,40 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: app-policy
+spec:
+  # every tunnel instance pod carries app: openvpn-pool (the instance
+  # kustomizations only suffix resource *names*, not labels)
+  endpointSelector:
+    matchLabels:
+      app: openvpn-pool
+  ingress:
+    # the forward-proxy endpoints + status, from this app's traefik only
+    - fromEndpoints:
+        - matchLabels:
+            app: openvpn-pool-traefik
+      toPorts:
+        - ports:
+            - port: "8888"
+              protocol: TCP
+            - port: "1080"
+              protocol: TCP
+            - port: "8081"
+              protocol: TCP
+    # kubelet liveness probes (httpGet :8081) originate on the node
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8081"
+              protocol: TCP
+  # Egress is intentionally NOT restricted here: the set of VPN server IPs is
+  # dynamic (profiles resolve the provider's endpoints at boot; providers
+  # rotate them), and a Cilium policy cannot enumerate them. The container's own
+  # deny-by-default iptables kill switch (applied before any daemon starts,
+  # re-applied on every openvpn restart) is the real egress enforcement layer
+  # — test/leak-test.sh asserts it. This policy's job is the ingress side:
+  # only traefik may reach the proxy endpoints.
+  egress:
+    - toEntities:
+        - all

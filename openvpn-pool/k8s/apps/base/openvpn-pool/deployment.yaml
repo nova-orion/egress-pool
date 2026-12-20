@@ -1,0 +1,146 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openvpn-pool
+  labels:
+    app: openvpn-pool
+spec:
+  revisionHistoryLimit: 1
+  # one tunnel per pod, ever: two pods would mean two tunnels sharing one
+  # profile's session limits (and one exit IP set). scale = add instances.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: openvpn-pool
+  template:
+    metadata:
+      labels:
+        app: openvpn-pool
+    spec:
+      # the pod is a forward-proxy endpoint, not a service: nothing here
+      # consumes k8s service-link env vars
+      enableServiceLinks: false
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        # /proc/sys is read-only inside containers, so the IPv6 kill cannot be
+        # done by the image itself; these are kubelet-safe namespaced sysctls
+        # (see https://kubernetes.io/docs/tasks/administer-cluster/sysctl-cluster/).
+        # the image's ip6tables DROP policy is the in-container backstop.
+        sysctls:
+          - name: net.ipv6.conf.all.disable_ipv6
+            value: "1"
+          - name: net.ipv6.conf.default.disable_ipv6
+            value: "1"
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        # .ovpn profile (config + CA, no secrets). Name is rewritten per
+        # instance by the overlay's secretGenerator + kustomizeconfig.
+        - name: profile
+          secret:
+            secretName: openvpn-profile
+        # VPN account creds (user\npass), sops-encrypted .env -> Secret in the
+        # overlay. Consumed as AUTH_USER_PASS_FILE by the entrypoint, which
+        # copies it to a 0600 file in tmpfs and rewrites the profile's
+        # auth-user-pass directive to point at it.
+        - name: creds
+          secret:
+            secretName: openvpn-creds
+            items:
+              - key: auth
+                path: auth
+        # volatile state: openvpn keys, generated config, status files, the
+        # materialized creds copy. Memory-backed = never hits disk.
+        - name: run
+          emptyDir:
+            medium: Memory
+        - name: tmp
+          emptyDir: {}
+        # /etc/resolv.conf must be writable by the container: docker/k8s keep
+        # it read-only under a read-only rootfs, and the entrypoint installs a
+        # dead resolver at boot + the tunnel-pushed DNS on connect.
+        - name: resolv
+          emptyDir: {}
+      containers:
+        - name: openvpn-pool
+          # todo version https://ghcr.io/nova-orion/ovpn-pool (built from
+          #   ../../Dockerfile in this repo; push with:
+          #   docker build -t ghcr.io/nova-orion/ovpn-pool:<tag> . && docker push)
+          image: ghcr.io/nova-orion/ovpn-pool:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http-proxy
+              containerPort: 8888
+              protocol: TCP
+            - name: socks
+              containerPort: 1080
+              protocol: TCP
+            - name: status
+              containerPort: 8081
+              protocol: TCP
+          env:
+            - name: TUNNEL_NAME
+              value: openvpn-pool # overridden per instance by the overlay patch
+            - name: AUTH_USER_PASS_FILE
+              value: /run/creds/auth
+          volumeMounts:
+            - name: profile
+              mountPath: /profiles
+              readOnly: true
+            - name: creds
+              mountPath: /run/creds
+              readOnly: true
+            - name: run
+              mountPath: /run
+            - name: tmp
+              mountPath: /tmp
+            - name: resolv
+              mountPath: /etc/resolv.conf
+              subPath: resolv.conf
+          # status.json answers 200 in every state (tunnel up or down) — it is
+          # a liveness signal for the container's supervisors, not a readiness
+          # signal for the tunnel. Readiness is an exec probe on the tunnel
+          # marker file tun-up.sh creates on connect (and the supervisor
+          # removes when openvpn exits): a down tunnel is pulled from
+          # traefik's backends — fail closed. exec (not http) because the
+          # status server answers every connection identically and cannot
+          # vary status code by path.
+          livenessProbe:
+            httpGet:
+              path: /status.json
+              port: status
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - test -f /run/ovpn-pool/tunnel.up
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          securityContext:
+            privileged: false
+            # tun creation (MKNOD: /dev/net/tun) + iptables (NET_ADMIN) are the
+            # only capabilities this workload can ever need. Everything else —
+            # including SETUID/SETGID — stays dropped, which is also why the
+            # processes run as root in-container: uid dropping would require
+            # re-adding SETUID/SETGID. The capability set + netns isolation is
+            # the boundary (see README "Security posture").
+            capabilities:
+              drop: ["ALL"]
+              add: ["NET_ADMIN", "MKNOD"]
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi

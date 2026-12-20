@@ -1,0 +1,76 @@
+name: build-image
+
+# Builds the openvpn-pool image and publishes it to GHCR.
+# The smoke suite (stub pool + Traefik: rotation, SOCKS5, down-state leak
+# checks) gates the push: a red suite means nothing is published.
+#
+# First push creates the GHCR package (private by default) — flip it to
+# public in the package settings if consumers need anonymous pulls.
+
+on:
+  push:
+    branches: [master, main]   # branch builds: <branch>, sha-<short>, latest (default branch only)
+    tags: ["v*"]               # tag builds: v<X.Y.Z>, <X.Y.Z>, sha-<short>, latest (default branch only)
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: nova-orion/ovpn-pool   #! adjust if your GHCR package name differs
+
+jobs:
+  smoke-test:
+    name: smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run smoke test (rotation, SOCKS5, down-state leak suite)
+        run: ./openvpn-pool/test/smoke-test.sh
+
+  build-push:
+    name: build & push to GHCR
+    runs-on: ubuntu-latest
+    needs: smoke-test
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Derive image tags
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=tag
+            type=semver,pattern={{version}}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build & push
+        uses: docker/build-push-action@v7
+        with:
+          context: ./openvpn-pool
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          # multi-arch (image compiles microsocks from source, so cross
+          # builds work) — enable if your nodes are mixed-arch:
+          # platforms: linux/amd64,linux/arm64

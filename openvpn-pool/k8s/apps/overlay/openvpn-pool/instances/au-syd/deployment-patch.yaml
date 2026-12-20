@@ -1,0 +1,13 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openvpn-pool
+spec:
+  template:
+    spec:
+      containers:
+        - name: openvpn-pool
+          env:
+            # label used in status output / logs for this tunnel
+            - name: TUNNEL_NAME
+              value: au-syd
