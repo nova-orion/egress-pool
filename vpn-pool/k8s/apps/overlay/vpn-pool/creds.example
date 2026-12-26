@@ -1,0 +1,3 @@
+OPENVPN_USER=your-openvpn-username
+OPENVPN_PASSWORD=your-openvpn-password
+SHADOWSOCKS_PASSWORD=change-me

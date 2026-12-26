@@ -1,0 +1,126 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vpn-pool
+  labels:
+    app: vpn-pool
+spec:
+  revisionHistoryLimit: 1
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: vpn-pool
+  template:
+    metadata:
+      labels:
+        app: vpn-pool
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        sysctls:
+          - name: net.ipv6.conf.all.disable_ipv6
+            value: "1"
+          - name: net.ipv6.conf.default.disable_ipv6
+            value: "1"
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        # .ovpn profile (config + CA, no secrets). Mounted as the single
+        # file /gluetun/custom.conf via `items:`.
+        - name: profile
+          secret:
+            secretName: vpn-profile
+            items:
+              - key: vpn.ovpn
+                path: custom.conf
+        - name: tun
+          hostPath:
+            path: /dev/net/tun
+            type: CharDevice
+      containers:
+        - name: vpn-pool
+          image: qmcgaw/gluetun:latest  # SOCKS5 only exists on master (PR #3336), not in any release tag
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http-proxy
+              containerPort: 8888
+              protocol: TCP
+            - name: socks
+              containerPort: 1080
+              protocol: TCP
+            - name: shadowsocks
+              containerPort: 8388
+              protocol: TCP
+            - name: health
+              containerPort: 9999
+              protocol: TCP
+          env:
+            - name: VPN_SERVICE_PROVIDER
+              value: custom
+            - name: VPN_TYPE
+              value: openvpn
+            - name: OPENVPN_CUSTOM_CONFIG
+              value: /gluetun/custom.conf
+            - name: OPENVPN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: vpn-creds
+                  key: OPENVPN_USER
+            - name: OPENVPN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: vpn-creds
+                  key: OPENVPN_PASSWORD
+            - name: HTTPPROXY
+              value: "on"
+            - name: SOCKS5_ENABLED
+              value: "on"
+            - name: SHADOWSOCKS
+              value: "on"
+            - name: SHADOWSOCKS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: vpn-creds
+                  key: SHADOWSOCKS_PASSWORD
+            - name: HEALTH_SERVER_ADDRESS
+              value: 0.0.0.0:9999
+          volumeMounts:
+            - name: profile
+              mountPath: /gluetun/custom.conf
+              readOnly: true
+            - name: tun
+              mountPath: /dev/net/tun
+          # Gluetun's health server reports tunnel state (200 when up).
+          # A down tunnel is pulled from Traefik's backends — fail closed.
+          livenessProbe:
+            httpGet:
+              path: /
+              port: health
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /
+              port: health
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 3
+          securityContext:
+            privileged: false
+            capabilities:
+              drop: ["ALL"]
+              add: ["NET_ADMIN", "CHOWN", "CAP_SETPCAP", "CAP_SETUID", "CAP_SETGID", "NET_RAW"]  # CHOWN: Gluetun chowns /etc/openvpn/target.ovpn at startup
+            readOnlyRootFilesystem: false
+            allowPrivilegeEscalation: false
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi

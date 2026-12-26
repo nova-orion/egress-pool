@@ -4,12 +4,12 @@ Rules and context for AI agents working in this repository (`egress-pool`).
 
 ## Repo shape
 
-- `openvpn-pool/` — the service: Docker image (alpine + openvpn + tinyproxy +
+- `vpn-pool/` — the service: Gluetun wrappers (compose + Kustomize), Traefik TCP wiring, E2E fixtures. No VPN code of its own.
   microsocks + kill switch), docker glue scripts, traefik TCP-router config,
   k8s Kustomize config (`k8s/`), tests (`test/`), node consumer example.
 - `test-profiles/` — real OpenVPN `.ovpn` profiles supplied by the user
   (config + CA only, no credentials). Read-only reference; don't modify.
-- `tmp/` — working reports (e.g. `openvpn-pool-report.md`). Scratch space;
+- `tmp/` — working reports (e.g. `vpn-pool-report.md`). Scratch space;
   safe to read/write.
 
 ## Rules
@@ -39,11 +39,11 @@ Rules and context for AI agents working in this repository (`egress-pool`).
 ## Testing
 
 ```sh
-cd openvpn-pool
+cd vpn-pool
 ./test/smoke-test.sh        # full stub-pool + traefik suite (rotation, SOCKS5, leak)
 ./test/smoke-test.sh 1 -k   # keep the stack up for manual debugging
 docker exec <container> /usr/local/bin/leak-test.sh down|up
-kubectl kustomize openvpn-pool/k8s/apps/homelab-1/openvpn-pool   # needs a creds file present
+kubectl kustomize vpn-pool/k8s/apps/overlay/vpn-pool   # needs a `creds` file present
 ```
 
 The smoke test builds the image every run (~1–2 min) and tears the stack down

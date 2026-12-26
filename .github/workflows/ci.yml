@@ -1,0 +1,47 @@
+name: ci
+
+# Validates the Gluetun pool: startup smoke test, full end-to-end test
+# against local OpenVPN + WireGuard fixtures, and a kustomize build.
+# No image is built or pushed — the upstream qmcgaw/gluetun image is used.
+
+on:
+  push:
+    branches: [master, main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke-test:
+    name: smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run smoke test
+        run: ./vpn-pool/test/smoke-test.sh
+
+  e2e:
+    name: end-to-end (OpenVPN + WireGuard fixtures)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run E2E
+        run: ./vpn-pool/test/e2e.sh
+
+  kustomize:
+    name: kustomize build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build overlay (dummy creds)
+        run: |
+          cd vpn-pool/k8s/apps/overlay/vpn-pool
+          cp creds.example creds
+          kubectl kustomize . >/dev/null
+          rm creds

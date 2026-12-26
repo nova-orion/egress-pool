@@ -1,0 +1,55 @@
+# Traefik dynamic configuration for the Gluetun pool (file provider).
+#
+# Two round-robin TCP endpoints across all Gluetun backends:
+#   :8888  HTTP  proxy (Gluetun's built-in HTTP proxy)
+#   :1080  SOCKS5 proxy (Gluetun's built-in SOCKS5 proxy)
+#   :8388  Shadowsocks — the encrypted client->Gluetun leg: the client speaks
+#          Shadowsocks to Traefik, which TCP-forwards the encrypted bytes to
+#          a backend; inside the envelope you speak plain HTTP/SOCKS5.
+#
+# TCP routers, not HTTP routers: forward proxies need byte-transparent
+# pass-through of the proxy handshake; Traefik load-balances per TCP
+# connection, which is exactly round-robin across exit IPs.
+#
+# No Traefik healthCheck on purpose: TCP checks send/expect raw bytes,
+# which proxies won't answer — healthy tunnels would look down. Gluetun's
+# own health server (:9999) + its auto-restart are the liveness layer.
+#
+# Server addresses are compose service names (tunnel-<name>). For k8s,
+# point at the per-instance Service DNS names — see
+# k8s/apps/overlay/vpn-pool/traefik-routers.example.yaml.
+
+tcp:
+  routers:
+    httpproxy:
+      entryPoints: [httpproxy]
+      rule: "ClientIP(`0.0.0.0/0`)"
+      service: vpn-pool-http
+    socks:
+      entryPoints: [socks]
+      rule: "ClientIP(`0.0.0.0/0`)"
+      service: vpn-pool-socks
+    shadowsocks:
+      entryPoints: [shadowsocks]
+      rule: "ClientIP(`0.0.0.0/0`)"
+      service: vpn-pool-shadowsocks
+
+  services:
+    vpn-pool-http:
+      loadBalancer:
+        # round-robin is Traefik's default wrr method with equal weights.
+        # TCP services use `address` (host:port), not `url`.
+        servers:
+          - address: "tunnel-eu1:8888"   #! one entry per tunnel; keep in sync with docker-compose.yml
+          - address: "tunnel-eu2:8888"
+    vpn-pool-socks:
+      loadBalancer:
+        servers:
+          - address: "tunnel-eu1:1080"   #! one entry per tunnel; keep in sync with docker-compose.yml
+          - address: "tunnel-eu2:1080"
+
+    vpn-pool-shadowsocks:
+      loadBalancer:
+        servers:
+          - address: "tunnel-eu1:8388"   #! one entry per tunnel; keep in sync with docker-compose.yml
+          - address: "tunnel-eu2:8388"

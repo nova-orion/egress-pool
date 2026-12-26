@@ -1,0 +1,32 @@
+# TCP router config for an EXISTING Traefik (this app does not bundle or
+# deploy Traefik). Copy into your Traefik's file-provider directory, keeping
+# backend addresses in sync with instances/. Traefik OSS has no SOCKS5
+# entrypoint; TCP pass-through is byte-transparent for both protocols.
+# No healthCheck here: TCP checks send raw bytes proxies won't answer.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vpn-pool-routers
+data:
+  vpn-pool.yml: |
+    tcp:
+      routers:
+        httpproxy: { entryPoints: [httpproxy], rule: "ClientIP(`0.0.0.0/0`)", service: vpn-pool-http }
+        socks:     { entryPoints: [socks],     rule: "ClientIP(`0.0.0.0/0`)", service: vpn-pool-socks }
+        shadowsocks: { entryPoints: [shadowsocks], rule: "ClientIP(`0.0.0.0/0`)", service: vpn-pool-shadowsocks }
+      services:
+        vpn-pool-http:
+          loadBalancer:
+            servers:
+              - address: "vpn-pool-ch-zur:8888"   #! one per tunnel instance
+              - address: "vpn-pool-au-syd:8888"
+        vpn-pool-socks:
+          loadBalancer:
+            servers:
+              - address: "vpn-pool-ch-zur:1080"   #! one per tunnel instance
+              - address: "vpn-pool-au-syd:1080"
+        vpn-pool-shadowsocks:
+          loadBalancer:
+            servers:
+              - address: "vpn-pool-ch-zur:8388"   #! one per tunnel instance
+              - address: "vpn-pool-au-syd:8388"

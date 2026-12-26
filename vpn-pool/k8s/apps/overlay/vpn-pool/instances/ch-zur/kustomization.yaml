@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: vpn-pool
+# suffix keeps every resource name unique per tunnel; the traefik router
+# config dials the resulting per-instance Services (vpn-pool-ch-zur etc.)
+nameSuffix: -ch-zur #! adjust: keep in sync with traefik-routers.example.yaml
+resources:
+  - ../../../../base/vpn-pool
+secretGenerator:
+  # the tunnel's .ovpn (IP-pinned, config + CA, no secrets) -> Secret key
+  # vpn.ovpn, mounted as /gluetun/custom.conf. Make it with
+  # tools/pin-profile.sh from your real profile.
+  - name: vpn-profile
+    files:
+      - vpn.ovpn=custom.conf

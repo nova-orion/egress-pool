@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: vpn-pool
+resources:
+  - namespace.yaml
+  # one instance dir per tunnel; each suffixes the base app's resource names
+  # (-ch-zur, -au-syd) and generates that tunnel's profile Secret. Adding a
+  # tunnel = copy an instance dir, drop in the pinned .ovpn, add it here,
+  # and add a backend line to traefik-routers.example.yaml.
+  - ./instances/ch-zur
+  - ./instances/au-syd
+  - network-policy.yaml
+
+secretGenerator:
+  # VPN account creds shared by every instance, KEY=VALUE lines -> one
+  # Secret key per variable (Gluetun consumes OPENVPN_USER / OPENVPN_PASSWORD
+  # as env vars). Create `creds` from creds.example and encrypt it (e.g. sops)
+  # before committing.
+  - name: vpn-creds
+    envs:
+      - creds

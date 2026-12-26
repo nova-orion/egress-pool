@@ -1,6 +1,0 @@
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-namespace: openvpn-pool
-resources:
-  - deployment.yaml # one tunnel container per instance (overlay suffixes the name)
-  - service.yaml # ClusterIP traefik dials: 8888 http-proxy, 1080 socks5, 8081 status

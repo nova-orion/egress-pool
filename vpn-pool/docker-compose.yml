@@ -1,0 +1,100 @@
+# vpn-pool — Docker Compose sample: Traefik + 2 Gluetun tunnel services.
+#
+# Each tunnel is one upstream Gluetun container (qmcgaw/gluetun): it runs
+# the VPN client, the kill-switch firewall, DNS-through-tunnel, and its own
+# built-in HTTP (8888) + SOCKS5 (1080) proxies. This repo only wraps it.
+#
+# Layout per tunnel (copy the tunnel-* block to add more):
+#   profiles/<tunnel>/custom.conf   one IP-pinned .ovpn profile
+#                                   (make it with tools/pin-profile.sh)
+#   .env                            OPENVPN_USER / OPENVPN_PASSWORD
+#
+# Keep traefik/dynamic/vpn-pool.yml backend lists in sync (one address per
+# tunnel, on both :8888 and :1080).
+
+name: vpn-pool
+
+networks:
+  vpn-pool-net:
+    driver: bridge
+
+services:
+  traefik:
+    image: traefik:v3.5
+    command:
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --providers.file.watch=true
+      - --entrypoints.httpproxy.address=:8888
+      - --entrypoints.socks.address=:1080
+      - --entrypoints.shadowsocks.address=:8388
+      - --api.dashboard=false
+      - --log.level=WARN
+    ports:
+      - "8888:8888"   # HTTP  proxy endpoint (round-robin over tunnels)
+      - "1080:1080"   # SOCKS5 proxy endpoint
+      - "8388:8388"   # Shadowsocks (encrypted client->Gluetun leg)
+    volumes:
+      - ./traefik/dynamic:/etc/traefik/dynamic:ro
+    networks: [vpn-pool-net]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp]
+
+  tunnel-eu1:
+    image: qmcgaw/gluetun:latest  # SOCKS5 only exists on master (PR #3336), not in any release tag
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, CHOWN, CAP_SETPCAP, CAP_SETUID, CAP_SETGID, NET_RAW]  # CHOWN: Gluetun chowns its generated config at startup
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    security_opt: [no-new-privileges:true]
+    environment:
+      VPN_SERVICE_PROVIDER: custom
+      VPN_TYPE: openvpn
+      OPENVPN_CUSTOM_CONFIG: /gluetun/custom.conf
+      OPENVPN_USER: ${OPENVPN_USER}
+      OPENVPN_PASSWORD: ${OPENVPN_PASSWORD}
+      HTTPPROXY: on
+      SOCKS5_ENABLED: on
+      SHADOWSOCKS: on
+      SHADOWSOCKS_PASSWORD: ${SHADOWSOCKS_PASSWORD}
+      HEALTH_SERVER_ADDRESS: 0.0.0.0:9999
+    # mirrors the Dockerfile's built-in HEALTHCHECK
+    healthcheck:
+      test: ["CMD", "/gluetun-entrypoint", "healthcheck"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 1
+    volumes:
+      - ./profiles/eu1/custom.conf:/gluetun/custom.conf:ro
+    networks: [vpn-pool-net]
+    restart: unless-stopped
+
+  tunnel-eu2:
+    image: qmcgaw/gluetun:latest  # SOCKS5 only exists on master (PR #3336), not in any release tag
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, CHOWN, CAP_SETPCAP, CAP_SETUID, CAP_SETGID, NET_RAW]  # CHOWN: Gluetun chowns its generated config at startup
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    security_opt: [no-new-privileges:true]
+    environment:
+      VPN_SERVICE_PROVIDER: custom
+      VPN_TYPE: openvpn
+      OPENVPN_CUSTOM_CONFIG: /gluetun/custom.conf
+      OPENVPN_USER: ${OPENVPN_USER}
+      OPENVPN_PASSWORD: ${OPENVPN_PASSWORD}
+      HTTPPROXY: on
+      SOCKS5_ENABLED: on
+      SHADOWSOCKS: on
+      SHADOWSOCKS_PASSWORD: ${SHADOWSOCKS_PASSWORD}
+      HEALTH_SERVER_ADDRESS: 0.0.0.0:9999
+    healthcheck:
+      test: ["CMD", "/gluetun-entrypoint", "healthcheck"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 1
+    volumes:
+      - ./profiles/eu2/custom.conf:/gluetun/custom.conf:ro
+    networks: [vpn-pool-net]
+    restart: unless-stopped

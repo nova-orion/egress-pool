@@ -1,0 +1,36 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: app-policy
+spec:
+  endpointSelector:
+    matchLabels:
+      app: vpn-pool
+  ingress:
+    # the forward-proxy endpoints + health, from this app's traefik only
+    - fromEndpoints:
+        - matchLabels:
+            app: vpn-pool-traefik
+      toPorts:
+        - ports:
+            - port: "8888"
+              protocol: TCP
+            - port: "1080"
+              protocol: TCP
+            - port: "8388"
+              protocol: TCP
+            - port: "9999"
+              protocol: TCP
+    # kubelet probes originate on the node
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "9999"
+              protocol: TCP
+  # Egress is intentionally NOT restricted here: VPN server IPs are dynamic
+  # and cannot be enumerated in a policy. Gluetun's own kill-switch firewall
+  # (applied before the tunnel starts) is the real egress enforcement layer.
+  egress:
+    - toEntities:
+        - all
