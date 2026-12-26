@@ -35,8 +35,14 @@ for t in eu1 eu2; do
     bad "tunnel-$t container not running"
   fi
   # health server on 9999 answers 200 (up) or 500 (down) — either proves it
-  # is listening; wget exits 8 on HTTP 500
-  rc=0; docker exec "vpn-smoke-tunnel-$t-1" wget -q -O /dev/null -T 5 http://127.0.0.1:9999/ 2>/dev/null || rc=$?
+  # is listening; wget exits 8 on HTTP 500. Poll: containers hit "running"
+  # long before Gluetun finishes init (config chown, privilege drop, ...).
+  rc=1
+  for _ in $(seq 1 60); do
+    rc=0; docker exec "vpn-smoke-tunnel-$t-1" wget -q -O /dev/null -T 5 http://127.0.0.1:9999/ 2>/dev/null || rc=$?
+    { [ "$rc" -eq 0 ] || [ "$rc" -eq 8 ]; } && break
+    sleep 2
+  done
   if [ "$rc" -eq 0 ] || [ "$rc" -eq 8 ]; then ok "tunnel-$t health server responding (HTTP rc $rc)"; else bad "tunnel-$t health server not responding"; fi
   for p in 8888 1080 8388; do
     if docker exec "vpn-smoke-tunnel-$t-1" sh -c "nc -z -w 2 127.0.0.1 $p" 2>/dev/null; then
